@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF Watermarker</title>
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Upload screen ── */
+    #upload-screen {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: 1;
+    }
+
+    #drop-zone {
+      border: 2px dashed #4a4a8a;
+      border-radius: 16px;
+      padding: 70px 100px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    #drop-zone:hover, #drop-zone.dragover {
+      border-color: #6c63ff;
+      background: rgba(108,99,255,0.08);
+    }
+    #drop-zone h2 { font-size: 1.5rem; margin-bottom: 10px; color: #fff; }
+    #drop-zone p  { color: #888; font-size: 0.9rem; }
+    #file-input   { display: none; }
+
+    /* ── Editor layout ── */
+    #editor-screen {
+      display: none;
+      flex: 1;
+      flex-direction: row;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    /* Left thumbnail strip */
+    #thumb-panel {
+      width: 160px;
+      background: #12122a;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+      min-height: 0;
+    }
+    .thumb-item {
+      cursor: pointer;
+      border: 2px solid transparent;
+      border-radius: 5px;
+      overflow: hidden;
+      transition: border-color 0.15s;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .thumb-item:hover  { border-color: #4a4a8a; }
+    .thumb-item.active { border-color: #6c63ff; }
+    .thumb-item canvas { display: block; width: 100%; height: auto; }
+    .thumb-num {
+      position: absolute; bottom: 3px; right: 5px;
+      font-size: 10px; color: #fff;
+      background: rgba(0,0,0,0.55);
+      padding: 1px 5px; border-radius: 3px;
+    }
+
+    /* Center preview */
+    #preview-panel {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #16213e;
+      overflow: hidden;
+      position: relative;
+      min-height: 0;
+    }
+
+    #preview-container {
+      position: relative;
+      display: inline-block;
+      box-shadow: 0 4px 40px rgba(0,0,0,0.6);
+    }
+
+    #preview-canvas {
+      display: block;
+    }
+
+    #watermark-overlay {
+      position: absolute;
+      cursor: grab;
+      user-select: none;
+      text-align: center;
+      white-space: nowrap;
+      padding: 6px 10px;
+      border: 1px dashed rgba(255,255,255,0.25);
+      border-radius: 4px;
+      display: none;
+      pointer-events: auto;
+      line-height: 1;
+      transform-origin: center center;
+    }
+    #watermark-overlay:active { cursor: grabbing; }
+    #wm-name     { display: block; font-weight: 700; margin-bottom: 8px; }
+    #wm-date     { display: block; margin-bottom: 6px; }
+    #wm-inquiries { display: block; letter-spacing: 0.3px; margin-bottom: 6px; }
+    #wm-sharing  { display: block; letter-spacing: 0.3px; }
+
+    /* ── Toolbar ── */
+    #toolbar {
+      background: #0f0f23;
+      border-top: 1px solid #252545;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .tool-group { display: flex; align-items: center; gap: 7px; }
+
+    label { font-size: 11px; color: #888; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.5px; }
+
+    input[type="text"], input[type="date"] {
+      background: #1a1a3a;
+      border: 1px solid #3a3a6a;
+      color: #fff;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      outline: none;
+    }
+    input[type="text"]:focus, input[type="date"]:focus { border-color: #6c63ff; }
+    input[type="text"] { width: 150px; }
+    #inquiries-contact { width: 180px; }
+
+    input[type="color"] {
+      width: 38px; height: 32px;
+      padding: 3px; border: 1px solid #3a3a6a;
+      border-radius: 6px; background: #1a1a3a; cursor: pointer;
+    }
+
+    input[type="range"] { width: 90px; accent-color: #6c63ff; }
+
+    .range-value { font-size: 12px; color: #aaa; min-width: 38px; }
+
+    #toolbar-sep { flex: 1; }
+
+    #change-file-btn {
+      background: transparent; color: #888;
+      border: 1px solid #3a3a6a;
+      padding: 7px 14px; border-radius: 7px;
+      font-size: 13px; cursor: pointer; transition: all 0.15s;
+    }
+    #change-file-btn:hover { color: #fff; border-color: #6c63ff; }
+
+    #download-btn {
+      background: #6c63ff; color: #fff; border: none;
+      padding: 8px 22px; border-radius: 7px;
+      font-size: 14px; font-weight: 600;
+      cursor: pointer; transition: background 0.15s;
+      white-space: nowrap;
+    }
+    #download-btn:hover:not(:disabled) { background: #5a52e0; }
+    #download-btn:disabled { background: #3a3a6a; cursor: not-allowed; opacity: 0.7; }
+
+    /* Loading indicator */
+    #loading {
+      display: none;
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.5);
+      align-items: center; justify-content: center;
+      font-size: 1.1rem; z-index: 100;
+    }
+    #loading.show { display: flex; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #3a3a6a; border-radius: 3px; }
+  </style>
+</head>
+<body>
+
+<div id="loading">Loading PDF…</div>
+
+<!-- Upload screen -->
+<div id="upload-screen">
+  <div id="drop-zone" onclick="document.getElementById('file-input').click()">
+    <h2>Drop your PDF here</h2>
+    <p>or click to browse</p>
+    <input type="file" id="file-input" accept="application/pdf">
+  </div>
+</div>
+
+<!-- Editor -->
+<div id="editor-screen">
+  <div id="thumb-panel"></div>
+  <div id="preview-panel">
+    <div id="preview-container">
+      <canvas id="preview-canvas"></canvas>
+      <div id="watermark-overlay">
+        <span id="wm-name">Provided to Receiver Name</span>
+        <span id="wm-date">Officially released: —</span>
+        <span id="wm-inquiries">For inquiries, reach out to: —</span>
+        <span id="wm-sharing">Sharing is not permitted</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Toolbar -->
+<div id="toolbar" style="display:none">
+  <div class="tool-group">
+    <label>Receiver</label>
+    <input type="text" id="receiver-name" placeholder="Full name…">
+  </div>
+  <div class="tool-group">
+    <label>Release date</label>
+    <input type="date" id="release-date">
+  </div>
+  <div class="tool-group">
+    <label>Inquiries</label>
+    <input type="text" id="inquiries-contact" placeholder="contact@example.com">
+  </div>
+  <div class="tool-group">
+    <label>Color</label>
+    <input type="color" id="wm-color" value="#ff0000">
+  </div>
+  <div class="tool-group">
+    <label>Opacity</label>
+    <input type="range" id="wm-opacity" min="5" max="100" value="30">
+    <span class="range-value" id="opacity-value">30%</span>
+  </div>
+  <div class="tool-group">
+    <label>Size</label>
+    <input type="range" id="wm-size" min="8" max="120" value="36">
+    <span class="range-value" id="size-value">36px</span>
+  </div>
+  <div class="tool-group">
+    <label>Angle</label>
+    <input type="range" id="wm-angle" min="-180" max="180" value="0">
+    <span class="range-value" id="angle-value">0°</span>
+  </div>
+  <div id="toolbar-sep"></div>
+  <button id="change-file-btn">Change PDF</button>
+  <button id="download-btn" disabled>Watermark &amp; Download</button>
+</div>
+
+<script>
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  const { PDFDocument, rgb, StandardFonts, degrees } = PDFLib;
+
+  let pdfBytes   = null;
+  let pdfJsDoc   = null;
+  let totalPages = 0;
+  let wmRelX     = 0.5;
+  let wmRelY     = 0.4;
+  let wmAngle    = 0;    // degrees (CSS convention: clockwise)
+
+  // ── File input / drag-drop ─────────────────────────────────────────────────
+  const dropZone  = document.getElementById('drop-zone');
+  const fileInput = document.getElementById('file-input');
+
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    const f = e.dataTransfer.files[0];
+    if (f?.type === 'application/pdf') loadFile(f);
+  });
+  fileInput.addEventListener('change', () => { if (fileInput.files[0]) loadFile(fileInput.files[0]); });
+  document.getElementById('change-file-btn').addEventListener('click', () => {
+    fileInput.value = ''; fileInput.click();
+  });
+
+  async function loadFile(file) {
+    showLoading(true);
+    try {
+      const ab = await file.arrayBuffer();
+      pdfBytes = new Uint8Array(ab);
+
+      pdfJsDoc = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+      totalPages = pdfJsDoc.numPages;
+
+      wmRelX = 0.5; wmRelY = 0.4;
+
+      document.getElementById('upload-screen').style.display = 'none';
+      document.getElementById('editor-screen').style.display = 'flex';
+      document.getElementById('toolbar').style.display = 'flex';
+      document.getElementById('watermark-overlay').style.display = 'block';
+
+      syncWatermarkText();
+      await renderThumbnails();
+      await renderPage(1);
+      positionOverlay();
+      checkReady();
+    } catch (err) {
+      alert('Could not load PDF: ' + err.message);
+    }
+    showLoading(false);
+  }
+
+  // ── Thumbnails ─────────────────────────────────────────────────────────────
+  async function renderThumbnails() {
+    const panel = document.getElementById('thumb-panel');
+    panel.innerHTML = '';
+    for (let i = 1; i <= totalPages; i++) {
+      const page = await pdfJsDoc.getPage(i);
+      const vp   = page.getViewport({ scale: 0.3 });
+      const cvs  = document.createElement('canvas');
+      cvs.width  = vp.width;
+      cvs.height = vp.height;
+      await page.render({ canvasContext: cvs.getContext('2d'), viewport: vp }).promise;
+
+      const item = document.createElement('div');
+      item.className = 'thumb-item' + (i === 1 ? ' active' : '');
+      item.dataset.page = i;
+      item.appendChild(cvs);
+
+      const num = document.createElement('span');
+      num.className = 'thumb-num';
+      num.textContent = i;
+      item.appendChild(num);
+
+      item.addEventListener('click', () => {
+        document.querySelectorAll('.thumb-item').forEach(t => t.classList.remove('active'));
+        item.classList.add('active');
+        renderPage(i).then(positionOverlay);
+      });
+      panel.appendChild(item);
+    }
+  }
+
+  // ── Page preview ───────────────────────────────────────────────────────────
+  async function renderPage(pageNum) {
+    const page = await pdfJsDoc.getPage(pageNum);
+    const panel = document.getElementById('preview-panel');
+
+    const maxW  = panel.clientWidth  - 40;
+    const maxH  = panel.clientHeight - 20;
+    const vp1   = page.getViewport({ scale: 1 });
+    const scale = Math.min(maxW / vp1.width, maxH / vp1.height);
+    const vp    = page.getViewport({ scale });
+
+    const cvs   = document.getElementById('preview-canvas');
+    cvs.width   = vp.width;
+    cvs.height  = vp.height;
+    await page.render({ canvasContext: cvs.getContext('2d'), viewport: vp }).promise;
+  }
+
+  // ── Watermark overlay drag ─────────────────────────────────────────────────
+  const wmOverlay        = document.getElementById('watermark-overlay');
+  const previewContainer = document.getElementById('preview-container');
+  let dragging = false, dragStartX, dragStartY, startLeft, startTop;
+
+  wmOverlay.addEventListener('mousedown', e => {
+    e.preventDefault();
+    dragging   = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    startLeft  = wmOverlay.offsetLeft;
+    startTop   = wmOverlay.offsetTop;
+  });
+
+  document.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const cW = previewContainer.offsetWidth;
+    const cH = previewContainer.offsetHeight;
+    let L = startLeft + (e.clientX - dragStartX);
+    let T = startTop  + (e.clientY - dragStartY);
+    L = Math.max(0, Math.min(cW - wmOverlay.offsetWidth,  L));
+    T = Math.max(0, Math.min(cH - wmOverlay.offsetHeight, T));
+    wmOverlay.style.left = L + 'px';
+    wmOverlay.style.top  = T + 'px';
+    wmRelX = (L + wmOverlay.offsetWidth  / 2) / cW;
+    wmRelY = (T + wmOverlay.offsetHeight / 2) / cH;
+  });
+
+  document.addEventListener('mouseup', () => { dragging = false; });
+
+  function positionOverlay() {
+    const cW = previewContainer.offsetWidth;
+    const cH = previewContainer.offsetHeight;
+    const angle = parseInt(document.getElementById('wm-angle').value, 10);
+    wmOverlay.style.transform = `rotate(${angle}deg)`;
+    const L = wmRelX * cW - wmOverlay.offsetWidth  / 2;
+    const T = wmRelY * cH - wmOverlay.offsetHeight / 2;
+    wmOverlay.style.left = Math.max(0, L) + 'px';
+    wmOverlay.style.top  = Math.max(0, T) + 'px';
+  }
+
+  // ── Watermark style sync ───────────────────────────────────────────────────
+  function syncWatermarkText() {
+    const name     = document.getElementById('receiver-name').value.trim() || 'Receiver Name';
+    const date     = document.getElementById('release-date').value;
+    const color    = document.getElementById('wm-color').value;
+    const opacity  = document.getElementById('wm-opacity').value / 100;
+    const size     = parseInt(document.getElementById('wm-size').value, 10);
+    const angle    = parseInt(document.getElementById('wm-angle').value, 10);
+    const inquiries = document.getElementById('inquiries-contact').value.trim();
+
+    wmAngle = angle;
+
+    document.getElementById('wm-name').textContent    = `Provided to ${name}`;
+    document.getElementById('wm-date').textContent    = `Official release: ${date ? formatDate(date) : '—'}`;
+
+    document.getElementById('wm-inquiries').textContent =
+      `For inquiries, reach out to: ${inquiries || '—'}`;
+
+    // Font sizes relative to base size
+    document.getElementById('wm-name').style.fontSize     = size + 'px';
+    document.getElementById('wm-date').style.fontSize     = Math.round(size * 0.65) + 'px';
+    document.getElementById('wm-sharing').style.fontSize  = Math.round(size * 0.58) + 'px';
+    document.getElementById('wm-inquiries').style.fontSize = Math.round(size * 0.58) + 'px';
+
+    wmOverlay.style.color     = color;
+    wmOverlay.style.opacity   = opacity;
+    wmOverlay.style.transform = `rotate(${angle}deg)`;
+
+    requestAnimationFrame(positionOverlay);
+  }
+
+  document.getElementById('receiver-name').addEventListener('input', () => { syncWatermarkText(); checkReady(); });
+  document.getElementById('release-date').addEventListener('change', syncWatermarkText);
+  document.getElementById('inquiries-contact').addEventListener('input', syncWatermarkText);
+  document.getElementById('wm-color').addEventListener('input', syncWatermarkText);
+  document.getElementById('wm-opacity').addEventListener('input', e => {
+    document.getElementById('opacity-value').textContent = e.target.value + '%';
+    syncWatermarkText();
+  });
+  document.getElementById('wm-size').addEventListener('input', e => {
+    document.getElementById('size-value').textContent = e.target.value + 'px';
+    syncWatermarkText();
+  });
+  document.getElementById('wm-angle').addEventListener('input', e => {
+    document.getElementById('angle-value').textContent = e.target.value + '°';
+    syncWatermarkText();
+  });
+
+  function checkReady() {
+    const ok = !!(pdfBytes && document.getElementById('receiver-name').value.trim());
+    document.getElementById('download-btn').disabled = !ok;
+  }
+
+  // Set today's date as default
+  document.getElementById('release-date').value = new Date().toISOString().slice(0, 10);
+
+  // ── Download / embed watermark ─────────────────────────────────────────────
+  document.getElementById('download-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('download-btn');
+    btn.disabled = true;
+    btn.textContent = 'Processing…';
+    showLoading(true);
+
+    try {
+      const name      = document.getElementById('receiver-name').value.trim();
+      const date      = document.getElementById('release-date').value;
+      const dateStr   = date ? formatDate(date) : '—';
+      const hex       = document.getElementById('wm-color').value;
+      const opacity   = document.getElementById('wm-opacity').value / 100;
+      const previewSize = parseInt(document.getElementById('wm-size').value, 10);
+      const inquiries = document.getElementById('inquiries-contact').value.trim();
+      const { r, g, b } = hexToRgb(hex);
+
+      // Scale preview px font size → PDF points
+      const canvasEl   = document.getElementById('preview-canvas');
+      const canvasW    = canvasEl.width;
+
+      const pdfDoc = await PDFDocument.load(pdfBytes.slice());
+      const font   = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+      for (const page of pdfDoc.getPages()) {
+        const { width, height } = page.getSize();
+
+        // Scale factor from preview canvas pixels to PDF points
+        const scaleFactor = width / canvasW;
+
+        // Font sizes in PDF points
+        const baseSize     = previewSize * scaleFactor;
+        const lines = [
+          { text: `Provided to ${name}`,              size: baseSize },
+          { text: `Official release: ${dateStr}`, size: Math.round(baseSize * 0.65) },
+        ];
+        lines.push({ text: `For inquiries, reach out to: ${inquiries || '—'}`, size: Math.round(baseSize * 0.58) });
+        lines.push({ text: 'Sharing is not permitted', size: Math.round(baseSize * 0.58) });
+
+        // PDF coords: origin bottom-left; wmRelY=0 is top of preview → height in PDF
+        const centerX = wmRelX * width;
+        const centerY = (1 - wmRelY) * height;
+
+        // PDF rotation: positive = counter-clockwise; CSS positive = clockwise → negate
+        const pdfRotation = degrees(-wmAngle);
+        const θ = -wmAngle * Math.PI / 180;  // radians for trig
+        const cosT = Math.cos(θ);
+        const sinT = Math.sin(θ);
+
+        // "down" direction in rotated text frame = (sinT, -cosT) in PDF space
+        // "right" direction along baseline      = (cosT,  sinT) in PDF space
+
+        const lineGap = 1.45;  // multiplier between baselines
+
+        // Total block height in the rotated "down" axis
+        const totalH = lines.reduce((s, l, i) =>
+          s + l.size * (i < lines.length - 1 ? lineGap : 1), 0);
+
+        // Start at "top" of block: move totalH/2 "up" from center
+        let topX = centerX - (totalH / 2) * sinT;
+        let topY = centerY + (totalH / 2) * cosT;
+
+        for (let i = 0; i < lines.length; i++) {
+          const l = lines[i];
+          // Move "down" by line size to reach this line's baseline
+          const baseX = topX + l.size * sinT;
+          const baseY = topY - l.size * cosT;
+          // Center horizontally along baseline
+          const tw = font.widthOfTextAtSize(l.text, l.size);
+          page.drawText(l.text, {
+            x:      baseX - (tw / 2) * cosT,
+            y:      baseY - (tw / 2) * sinT,
+            size:   l.size,
+            font,
+            color:  rgb(r, g, b),
+            opacity,
+            rotate: pdfRotation,
+          });
+          // Advance top to next line
+          topX += l.size * lineGap * sinT;
+          topY -= l.size * lineGap * cosT;
+        }
+      }
+
+      const outBytes = await pdfDoc.save();
+      const blob = new Blob([outBytes], { type: 'application/pdf' });
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement('a');
+      a.href     = url;
+      a.download = `${name.replace(/\s+/g, '_')}_watermarked.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+    } catch (err) {
+      alert('Error: ' + err.message);
+    }
+
+    showLoading(false);
+    btn.textContent = 'Watermark & Download';
+    checkReady();
+  });
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+  function hexToRgb(hex) {
+    return {
+      r: parseInt(hex.slice(1, 3), 16) / 255,
+      g: parseInt(hex.slice(3, 5), 16) / 255,
+      b: parseInt(hex.slice(5, 7), 16) / 255,
+    };
+  }
+
+  function formatDate(str) {
+    const d = new Date(str + 'T00:00:00');
+    const day = d.getDate();
+    const suffix = day === 1 || day === 21 || day === 31 ? 'st'
+                 : day === 2 || day === 22 ? 'nd'
+                 : day === 3 || day === 23 ? 'rd' : 'th';
+    const month = d.toLocaleDateString('en-US', { month: 'long' });
+    const year  = d.getFullYear();
+    return `${day}${suffix} of ${month} ${year}`;
+  }
+
+  function showLoading(on) {
+    document.getElementById('loading').classList.toggle('show', on);
+  }
+</script>
+</body>
+</html>
